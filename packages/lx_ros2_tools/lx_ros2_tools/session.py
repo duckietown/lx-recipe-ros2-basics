@@ -8,7 +8,12 @@
     ros.shutdown()
 
 Topic/node/service names without a leading ``/`` are prefixed with the robot namespace.
+
+Re-running the ``RosSession(...)`` cell replaces the notebook's node: a new session shuts down the
+sessions still alive in this process (pass ``replace=False`` to keep them). All sessions are shut down
+when the kernel exits.
 """
+import atexit
 import os
 import threading
 import time
@@ -28,9 +33,13 @@ def _configure_env(robot_name: str, zenoh_endpoint: Optional[str]) -> None:
 
 class RosSession:
     _counter = 0
+    _live: List["RosSession"] = []   # sessions of this process that have not been shut down
 
     def __init__(self, robot_name: Optional[str] = None, node_name: Optional[str] = None,
-                 zenoh_endpoint: Optional[str] = None):
+                 zenoh_endpoint: Optional[str] = None, replace: bool = True):
+        if replace:
+            RosSession.shutdown_all()
+        self._closed = False
         robot_name = (robot_name or os.environ.get("VEHICLE_NAME", "")).strip().lower()
         if robot_name.endswith(".local"):
             robot_name = robot_name[:-6]
@@ -53,6 +62,7 @@ class RosSession:
         self._thread.start()
         self._subs: List[Any] = []
         self._pubs: Dict[str, Any] = {}
+        RosSession._live.append(self)
 
     # --- lifecycle ------------------------------------------------------------------------------
     def _spin(self) -> None:
@@ -63,6 +73,11 @@ class RosSession:
 
     def shutdown(self) -> None:
         """Stop spinning and destroy the node (the rclpy context stays up for a new session)."""
+        if self._closed:
+            return
+        self._closed = True
+        if self in RosSession._live:
+            RosSession._live.remove(self)
         try:
             self._executor.shutdown(timeout_sec=1.0)
         except Exception:  # noqa: BLE001
@@ -71,6 +86,16 @@ class RosSession:
             self.node.destroy_node()
         except Exception:  # noqa: BLE001
             pass
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    @classmethod
+    def shutdown_all(cls) -> None:
+        """Shut down every session of this process that is still alive (also run at kernel exit)."""
+        for session in list(cls._live):
+            session.shutdown()
 
     # --- names ----------------------------------------------------------------------------------
     def name(self, name: str) -> str:
@@ -202,3 +227,7 @@ class RosSession:
 
     def __repr__(self) -> str:
         return f"RosSession(robot={self.robot!r}, node={self.node.get_name()!r})"
+
+
+# a kernel that exits (restart, close) takes its nodes off the graph cleanly
+atexit.register(RosSession.shutdown_all)
