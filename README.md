@@ -23,7 +23,7 @@ The ROS 1 version of this LX lives in `lx-ros-basics` / `lx-recipe-ros-basics`.
 | `dependencies-apt.vscode.txt` | ROS 2 Jazzy, `rmw_zenoh_cpp` and `colcon` for the editor image |
 | `dependencies-py3.txt` | Python packages shared by both images (`ipywidgets`, `ipympl`, `matplotlib` for the notebook panels) |
 | `launchers/default.sh` | what runs when the workbench container starts: `ros2 launch ros2_basics drive_node.launch.py` |
-| `packages/lx_ros2_tools` | helpers used by the notebooks and the nodes: `RosSession`, `ParamPanel`, `ActionButtons`, `ImageView`, `TopicPlot`, `LiveParams`, image conversion |
+| `packages/lx_ros2_tools` | helpers used by the notebooks and the nodes: `RosSession`, `ParamPanel`, `ActionButtons`, `ImageView`, `TopicPlot`, `GraphView`, `LiveParams`, image conversion |
 | `assets/vscode/` | editor settings, ROS 2 in every terminal, writable `colcon` output directories |
 | `assets/duckiematrix/` | the `loop` map used by `dts code start_matrix` |
 | `settings.yaml` | Duckiematrix map and vehicle used by `dts code start_matrix` |

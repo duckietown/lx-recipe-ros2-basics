@@ -9,3 +9,5 @@ ros-jazzy-geometry-msgs
 ros-jazzy-nav-msgs
 ros-jazzy-visualization-msgs
 python3-colcon-common-extensions
+# graphviz draws the ROS 2 graph inside the notebooks (GraphView, the inline rqt_graph)
+graphviz

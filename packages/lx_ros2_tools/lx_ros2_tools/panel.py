@@ -6,6 +6,7 @@
     ImageView(ros, "camera_node/image/compressed")
     TopicPlot(ros, "lane_filter_node/lane_pose", "duckietown_msgs/msg/LanePose", ["d", "phi"])
     TrajectoryPlot(ros, "encoder_pose_node/odom")
+    GraphView(ros)                                   # the ROS 2 graph, as rqt_graph draws it
 
 Every panel displays itself when constructed in a notebook cell; keep a reference if you want to
 ``close()`` it later (closing unsubscribes).
@@ -14,6 +15,7 @@ import asyncio
 import collections
 import importlib
 import math
+import subprocess
 import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
@@ -204,6 +206,114 @@ class ImageView(_Panel):
     def close(self):
         self.ros.unsubscribe(self._sub)
         super().close()
+
+
+class GraphView(_Panel):
+    """The ROS 2 graph, drawn the way ``rqt_graph`` draws it: nodes are ellipses, topics are boxes,
+    arrows go from a publisher to its topic and from a topic to its subscribers.
+
+    ``rqt_graph`` is a desktop (Qt) application and needs a display; this panel asks the graph the
+    same questions through ``rclpy`` (who publishes and who subscribes to each topic) and lets
+    graphviz (``dot``) draw the answer inside the notebook.
+
+    ``GraphView(ros)``                   everything the router knows about ("Nodes/Topics (all)")
+    ``GraphView(ros, topics=False)``     nodes only, one labelled edge per topic ("Nodes only")
+    ``GraphView(ros, only_robot=True)``  drop the nodes outside the robot's namespace (your terminals)
+
+    ``/rosout``, ``/parameter_events`` and the notebook's own node are hidden, as in ``rqt_graph``.
+    The ``Refresh`` button re-queries the graph; ``.dot`` holds the last graphviz source and
+    ``.nodes`` / ``.topics`` the last answer, for your own processing.
+    """
+
+    HIDDEN_TOPICS = ("/rosout", "/parameter_events")
+
+    def __init__(self, ros: RosSession, topics: bool = True, only_robot: bool = False,
+                 show_self: bool = False, hide: Iterable[str] = HIDDEN_TOPICS, settle: float = 3.0):
+        super().__init__()
+        self.ros = ros
+        self.show_topics, self.only_robot, self.show_self = topics, only_robot, show_self
+        self.hidden = set(hide)
+        self.dot = ""
+        self.nodes: List[str] = []
+        self.topics: Dict[str, Tuple[List[str], List[str]]] = {}   # topic -> (publishers, subscribers)
+        self.refresh_button = W.Button(description="Refresh", icon="refresh")
+        self.refresh_button.on_click(lambda _: self.refresh())
+        self.status = W.HTML()
+        self.svg = W.HTML(layout=W.Layout(overflow="auto", max_width="100%"))
+        self.widget = W.VBox([W.HBox([self.refresh_button, self.status]), self.svg])
+        display(self.widget)
+        if settle > 0:
+            self.status.value = f"<span style='color:#888'>waiting {settle:g} s for discovery…</span>"
+            time.sleep(settle)   # a fresh session needs a moment before the router has told it everything
+        self.refresh()
+
+    # --- query -----------------------------------------------------------------------------------
+    def _full_name(self, info) -> str:
+        return f"{info.node_namespace.rstrip('/')}/{info.node_name}"
+
+    def _keep(self, node: str) -> bool:
+        if not self.show_self and node == self._me:
+            return False
+        if self.only_robot and not node.startswith(f"/{self.ros.robot}/"):
+            return False
+        return True
+
+    def query(self) -> None:
+        """Re-read publishers and subscribers of every topic from the graph."""
+        node = self.ros.node
+        self._me = f"{node.get_namespace().rstrip('/')}/{node.get_name()}"
+        topics: Dict[str, Tuple[List[str], List[str]]] = {}
+        for topic, _types in node.get_topic_names_and_types():
+            if topic in self.hidden:
+                continue
+            pubs = sorted({self._full_name(i) for i in node.get_publishers_info_by_topic(topic)})
+            subs = sorted({self._full_name(i) for i in node.get_subscriptions_info_by_topic(topic)})
+            pubs = [n for n in pubs if self._keep(n)]
+            subs = [n for n in subs if self._keep(n)]
+            if pubs or subs:
+                topics[topic] = (pubs, subs)
+        self.topics = topics
+        self.nodes = sorted({n for pubs, subs in topics.values() for n in pubs + subs})
+
+    # --- draw ------------------------------------------------------------------------------------
+    def _label(self, topic: str) -> str:
+        prefix = f"/{self.ros.robot}/"
+        return topic[len(prefix):] if topic.startswith(prefix) else topic
+
+    def to_dot(self) -> str:
+        q = '"{}"'.format
+        lines = ["digraph ros2_graph {", "  rankdir=LR;",
+                 "  node [fontname=Helvetica, fontsize=10]; edge [fontname=Helvetica, fontsize=8];"]
+        for n in self.nodes:
+            lines.append(f"  {q(n)} [shape=ellipse];")
+        for topic, (pubs, subs) in sorted(self.topics.items()):
+            if self.show_topics:
+                lines.append(f"  {q(topic)} [shape=box, style=rounded, label={q(self._label(topic))}];")
+                lines += [f"  {q(p)} -> {q(topic)};" for p in pubs]
+                lines += [f"  {q(topic)} -> {q(s)};" for s in subs]
+            else:
+                lines += [f"  {q(p)} -> {q(s)} [label={q(self._label(topic))}];" for p in pubs for s in subs]
+        lines.append("}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def render_svg(dot: str) -> str:
+        out = subprocess.run(["dot", "-Tsvg"], input=dot.encode(), capture_output=True, check=True).stdout.decode()
+        return out[out.index("<svg"):]   # drop the XML prologue, the HTML widget wants the element only
+
+    def refresh(self) -> None:
+        try:
+            self.query()
+            self.dot = self.to_dot()
+            self.svg.value = self.render_svg(self.dot)
+        except FileNotFoundError:
+            self.status.value = "<span style='color:#b00'>graphviz is not installed (apt install graphviz)</span>"
+            return
+        except Exception as e:  # noqa: BLE001
+            self.status.value = f"<span style='color:#b00'>{e}</span>"
+            return
+        self.status.value = (f"<span style='color:#888'>{len(self.nodes)} nodes, {len(self.topics)} topics"
+                             f" (router of <b>{self.ros.robot}</b>, {time.strftime('%H:%M:%S')})</span>")
 
 
 class _LivePlot(_Panel):

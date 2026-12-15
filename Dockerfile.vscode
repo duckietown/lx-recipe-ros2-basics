@@ -81,6 +81,10 @@ COPY --from=ros2commons /tmp/duckietown_msgs_install /opt/duckietown/ros2/duckie
 # outside the mount point keeps the recipe helpers (lx_ros2_tools, ...) importable from the notebooks.
 COPY --from=recipe ./packages "${REPO_PATH}/packages"
 COPY --from=recipe ./packages /opt/duckietown/lx-recipe/packages
+# The editor launcher rebuilds PYTHONPATH from /environment.sh, so the ENV below does not reach the
+# Jupyter kernels: a .pth file makes the recipe helpers importable from any Python process instead.
+RUN printf "%s\n" /opt/duckietown/lx-recipe/packages/lx_ros2_tools /opt/duckietown/lx-recipe/packages \
+    > /usr/local/lib/python3.12/dist-packages/lx-recipe.pth
 
 # ROS 2 environment for every process in the editor, including Jupyter kernels
 ENV RMW_IMPLEMENTATION=rmw_zenoh_cpp \
