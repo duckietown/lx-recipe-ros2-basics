@@ -16,7 +16,7 @@ if [ -z "${ZENOH_CONFIG_OVERRIDE:-}" ] && [ -n "${VEHICLE_NAME:-}" ]; then
 fi
 
 # launching app (ROS 2)
-dt-exec ros2 launch ros2_basics drive_node.launch.py veh:="${VEHICLE_NAME}" car_cmd_topic:="${CAR_CMD_TOPIC:-car_cmd_switch_node/cmd}"
+dt-exec ros2 launch ros2_basics drive_node.launch.py veh:="${VEHICLE_NAME}" car_cmd_topic:="${CAR_CMD_TOPIC:-car_cmd}"
 
 # ----------------------------------------------------------------------------
 # YOUR CODE ABOVE THIS LINE
