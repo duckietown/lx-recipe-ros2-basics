@@ -66,10 +66,16 @@ class RosSession:
 
     # --- lifecycle ------------------------------------------------------------------------------
     def _spin(self) -> None:
-        try:
-            self._executor.spin()
-        except Exception:  # noqa: BLE001 - executor shut down
-            pass
+        # spin_once with a timeout rather than spin(): rclpy's executor holds every subscription
+        # handle while it waits for events, and destroying a subscription blocks until the handle is
+        # released. A session whose router connection dropped never gets an event, so a plain spin()
+        # would make close()/unsubscribe()/shutdown() hang forever. With a timeout the handles are
+        # released a few times per second no matter what.
+        while not self._closed and self._rclpy.ok():
+            try:
+                self._executor.spin_once(timeout_sec=0.2)
+            except Exception:  # noqa: BLE001 - executor shut down
+                break
 
     def shutdown(self) -> None:
         """Stop spinning and destroy the node (the rclpy context stays up for a new session)."""
@@ -117,7 +123,17 @@ class RosSession:
     def unsubscribe(self, sub) -> None:
         if sub in self._subs:
             self._subs.remove(sub)
-        self.node.destroy_subscription(sub)
+        # destroy from a helper thread and keep waking the executor until it has let go of the
+        # handle (see _spin); never block the notebook on a dead session
+        worker = threading.Thread(target=self.node.destroy_subscription, args=(sub,), daemon=True)
+        worker.start()
+        deadline = time.monotonic() + 5.0
+        while worker.is_alive() and time.monotonic() < deadline:
+            try:
+                self._executor.wake()
+            except Exception:  # noqa: BLE001
+                pass
+            worker.join(0.05)
 
     def publisher(self, topic: str, msg_type: Any):
         key = self.name(topic)
